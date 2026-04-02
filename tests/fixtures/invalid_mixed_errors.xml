@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09">
+  <CstmrCdtTrfInitn>
+    <GrpHdr>
+      <MsgId>MSG-2026-04-01-ERR</MsgId>
+      <CreDtTm>2026-04-01T10:30:00+02:00</CreDtTm>
+      <NbOfTxs>3</NbOfTxs>
+      <CtrlSum>2100.00</CtrlSum>
+      <InitgPty>
+        <Nm>Test Corp</Nm>
+        <Id>
+          <OrgId>
+            <Othr>
+              <Id>TESTCORP01</Id>
+              <SchmeNm>
+                <Cd>CUST</Cd>
+              </SchmeNm>
+            </Othr>
+          </OrgId>
+        </Id>
+      </InitgPty>
+    </GrpHdr>
+    <PmtInf>
+      <PmtInfId>PMT-ERR-001</PmtInfId>
+      <PmtMtd>TRF</PmtMtd>
+      <NbOfTxs>3</NbOfTxs>
+      <CtrlSum>2100.00</CtrlSum>
+      <PmtTpInf>
+        <SvcLvl>
+          <Cd>SEPA</Cd>
+        </SvcLvl>
+        <LclInstrm>
+          <Cd>INST</Cd>
+        </LclInstrm>
+      </PmtTpInf>
+      <ReqdExctnDt>
+        <Dt>2026-04-01</Dt>
+      </ReqdExctnDt>
+      <Dbtr>
+        <Nm>Test Corp</Nm>
+        <PstlAdr>
+          <TwnNm>Helsinki</TwnNm>
+          <Ctry>FI</Ctry>
+        </PstlAdr>
+      </Dbtr>
+      <DbtrAcct>
+        <Id>
+          <IBAN>FI2112345600000785</IBAN>
+        </Id>
+      </DbtrAcct>
+      <DbtrAgt>
+        <FinInstnId>
+          <BICFI>NDEAFIHH</BICFI>
+        </FinInstnId>
+      </DbtrAgt>
+      <ChrgBr>SLEV</ChrgBr>
+
+      <!-- Transaction 1: Valid -->
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>E2E-ERR-001</EndToEndId>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="EUR">100.00</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <Nm>Good Creditor</Nm>
+          <PstlAdr>
+            <TwnNm>Turku</TwnNm>
+            <Ctry>FI</Ctry>
+          </PstlAdr>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <IBAN>FI5542345670000081</IBAN>
+          </Id>
+        </CdtrAcct>
+      </CdtTrfTxInf>
+
+      <!-- Transaction 2: ERROR - Amount exceeds SCT Inst max (999999999.99) -->
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>E2E-ERR-002</EndToEndId>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="EUR">1000.00</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <!-- ERROR: Missing creditor name -->
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <!-- ERROR: Invalid IBAN format -->
+            <IBAN>INVALID-IBAN</IBAN>
+          </Id>
+        </CdtrAcct>
+      </CdtTrfTxInf>
+
+      <!-- Transaction 3: ERROR - EndToEndId starts with slash -->
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>/E2E-ERR-003</EndToEndId>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="EUR">1000.00</InstdAmt>
+        </Amt>
+        <CdtrAgt>
+          <FinInstnId>
+            <!-- ERROR: Invalid BIC -->
+            <BICFI>INVALID</BICFI>
+          </FinInstnId>
+        </CdtrAgt>
+        <Cdtr>
+          <Nm>Another Creditor</Nm>
+          <PstlAdr>
+            <TwnNm>Stockholm</TwnNm>
+            <Ctry>SE</Ctry>
+          </PstlAdr>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <IBAN>SE4550000000058398257466</IBAN>
+          </Id>
+        </CdtrAcct>
+      </CdtTrfTxInf>
+    </PmtInf>
+  </CstmrCdtTrfInitn>
+</Document>

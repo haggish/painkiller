@@ -1,0 +1,8 @@
+# Build artifacts
+/target/
+
+# IDE
+.idea/
+
+# Tools
+.firecrawl/

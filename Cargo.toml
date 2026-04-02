@@ -1,0 +1,66 @@
+[package]
+name = "sct-inst-processor"
+version = "0.1.0"
+edition = "2021"
+description = "SEPA Instant Credit Transfer (SCT Inst) payment initiation processor"
+
+[dependencies]
+# XML parsing
+quick-xml = { version = "0.36", features = ["serialize"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+
+# Kafka
+rdkafka = { version = "0.36", features = ["cmake-build"] }
+
+# Redis for deduplication + balance
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+
+# PostgreSQL
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "chrono", "uuid"] }
+
+# HTTP server
+axum = "0.8"
+tower = { version = "0.5", features = ["limit", "load-shed", "timeout"] }
+tower-http = { version = "0.6", features = ["trace", "limit", "compression-gzip"] }
+
+# HTTP client for AML screening
+reqwest = { version = "0.12", features = ["json"] }
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+
+# UUID for UETR validation and report IDs
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Compact strings for memory efficiency
+compact_str = { version = "0.8", features = ["serde"] }
+
+# Regex for pattern validation
+regex = "1"
+lazy_static = "1"
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Logging / tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Metrics
+metrics = "0.24"
+metrics-exporter-prometheus = "0.16"
+
+# Hashing for report integrity
+sha2 = "0.10"
+
+[dev-dependencies]
+tokio-test = "0.4"
+tempfile = "3"
