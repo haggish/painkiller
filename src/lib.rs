@@ -29,6 +29,10 @@
 //!   validation layer. Bank-specific rules can be added as additional plugins.
 
 pub mod api;
+pub mod clearing;
+pub mod clearing_aggregator;
+pub mod clearing_consumer;
+pub mod clearing_sweep;
 pub mod deduplication;
 pub mod held;
 pub mod held_executor;

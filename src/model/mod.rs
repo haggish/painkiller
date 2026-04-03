@@ -159,6 +159,16 @@ pub enum ExecutionDate {
     DateTime(DateTime<Utc>),
 }
 
+impl ExecutionDate {
+    /// Extract the date portion (ignoring time) for aggregation grouping.
+    pub fn to_naive_date(&self) -> NaiveDate {
+        match self {
+            ExecutionDate::Date(d) => *d,
+            ExecutionDate::DateTime(dt) => dt.date_naive(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PartyIdentification {
     /// Nm (max 70 for SEPA)

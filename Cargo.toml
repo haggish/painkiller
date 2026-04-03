@@ -35,6 +35,7 @@ reqwest = { version = "0.12", features = ["json"] }
 
 # Date/time
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
 
 # UUID for UETR validation and report IDs
 uuid = { version = "1", features = ["v4", "serde"] }

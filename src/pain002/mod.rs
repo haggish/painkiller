@@ -5,6 +5,7 @@
 use chrono::Utc;
 use uuid::Uuid;
 
+use crate::clearing::StoredClearingResult;
 use crate::model::*;
 use crate::validation::result::{ValidationLevel, ValidationResult};
 
@@ -239,6 +240,253 @@ pub fn build_positive_confirmation_pain002(
     }
 
     xml.push_str("    </OrgnlPmtInfAndSts>\n");
+    xml.push_str("  </CstmrPmtStsRpt>\n");
+    xml.push_str("</Document>\n");
+
+    xml
+}
+
+/// Build a pain.002 for clearing results (Stage 3).
+///
+/// Handles all outcomes: all-accepted, all-rejected, mixed, and partial timeout.
+/// Each transaction gets its own `TxInfAndSts` with the clearing verdict.
+///
+/// Since aggregation is keyed by `(msg_id, execution_date)`, a single group
+/// may span multiple PmtInf blocks. This function emits one `OrgnlPmtInfAndSts`
+/// per PmtInf that has clearing results or missing transactions.
+///
+/// For timed-out aggregations, pass the `missing_e2e_ids` of transactions that
+/// never received a clearing result — they will be reported as RJCT/TM01.
+pub fn build_clearing_result_pain002(
+    initiation: &PaymentInitiation,
+    pmt_inf_ids: &[String],
+    results: &[StoredClearingResult],
+    missing_e2e_ids: &[String],
+    config: &Pain002Config,
+) -> String {
+    let mut xml = String::with_capacity(8192);
+    let report_msg_id = format!(
+        "CLR{}",
+        Uuid::new_v4().to_string().replace('-', "")[..32].to_uppercase()
+    );
+    let now = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3f+00:00");
+
+    xml.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
+    xml.push('\n');
+    xml.push_str(r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.10">"#);
+    xml.push('\n');
+    xml.push_str("  <CstmrPmtStsRpt>\n");
+
+    // -- Group Header --
+    xml.push_str("    <GrpHdr>\n");
+    xml.push_str(&format!("      <MsgId>{}</MsgId>\n", report_msg_id));
+    xml.push_str(&format!("      <CreDtTm>{}</CreDtTm>\n", now));
+    if let Some(ref name) = initiation.group_header.initiating_party.name {
+        xml.push_str("      <InitgPty>\n");
+        xml.push_str(&format!("        <Nm>{}</Nm>\n", escape_xml(name)));
+        xml.push_str("      </InitgPty>\n");
+    }
+    xml.push_str("    </GrpHdr>\n");
+
+    // -- Original Group Information --
+    xml.push_str("    <OrgnlGrpInfAndSts>\n");
+    xml.push_str(&format!(
+        "      <OrgnlMsgId>{}</OrgnlMsgId>\n",
+        escape_xml(&initiation.group_header.msg_id)
+    ));
+    xml.push_str("      <OrgnlMsgNmId>pain.001.001.09</OrgnlMsgNmId>\n");
+    xml.push_str("    </OrgnlGrpInfAndSts>\n");
+
+    // -- Per PmtInf status with clearing results --
+    for pmt_inf_id in pmt_inf_ids {
+        let pi = initiation
+            .payment_infos
+            .iter()
+            .find(|pi| pi.pmt_inf_id.as_str() == pmt_inf_id.as_str());
+
+        // Collect results belonging to this PmtInf
+        let pi_results: Vec<&StoredClearingResult> = results
+            .iter()
+            .filter(|r| r.pmt_inf_id == pmt_inf_id.as_str())
+            .collect();
+
+        // Collect missing e2e IDs belonging to this PmtInf
+        let pi_missing: Vec<&String> = if let Some(pi) = pi {
+            missing_e2e_ids
+                .iter()
+                .filter(|e2e| {
+                    pi.credit_transfers
+                        .iter()
+                        .any(|tx| tx.end_to_end_id.as_str() == e2e.as_str())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        // Skip PmtInf blocks with no results and no missing transactions
+        if pi_results.is_empty() && pi_missing.is_empty() {
+            continue;
+        }
+
+        xml.push_str("    <OrgnlPmtInfAndSts>\n");
+        xml.push_str(&format!(
+            "      <OrgnlPmtInfId>{}</OrgnlPmtInfId>\n",
+            escape_xml(pmt_inf_id)
+        ));
+
+        if let Some(pi) = pi {
+            xml.push_str(&format!(
+                "      <OrgnlNbOfTxs>{}</OrgnlNbOfTxs>\n",
+                pi.credit_transfers.len()
+            ));
+            xml.push_str(&format!(
+                "      <OrgnlCtrlSum>{}</OrgnlCtrlSum>\n",
+                format_amount(pi.ctrl_sum)
+            ));
+        }
+
+        // Count accepted and rejected for this PmtInf
+        let accepted_count = pi_results.iter().filter(|r| r.status == "Accepted").count() as u32;
+        let rejected_count = pi_results.iter().filter(|r| r.status != "Accepted").count() as u32
+            + pi_missing.len() as u32;
+
+        // NbOfTxsPerSts blocks
+        if accepted_count > 0 {
+            let accepted_sum: i64 = if let Some(pi) = pi {
+                pi_results
+                    .iter()
+                    .filter(|r| r.status == "Accepted")
+                    .filter_map(|r| {
+                        pi.credit_transfers
+                            .iter()
+                            .find(|tx| tx.end_to_end_id.as_str() == r.end_to_end_id)
+                            .map(|tx| tx.amount_cents)
+                    })
+                    .sum()
+            } else {
+                0
+            };
+
+            xml.push_str("      <NbOfTxsPerSts>\n");
+            xml.push_str(&format!(
+                "        <DtldNbOfTxs>{}</DtldNbOfTxs>\n",
+                accepted_count
+            ));
+            xml.push_str("        <DtldSts>ACCP</DtldSts>\n");
+            xml.push_str(&format!(
+                "        <DtldCtrlSum>{}</DtldCtrlSum>\n",
+                format_amount(accepted_sum)
+            ));
+            xml.push_str("      </NbOfTxsPerSts>\n");
+        }
+
+        if rejected_count > 0 {
+            let rejected_sum: i64 = if let Some(pi) = pi {
+                let from_results: i64 = pi_results
+                    .iter()
+                    .filter(|r| r.status != "Accepted")
+                    .filter_map(|r| {
+                        pi.credit_transfers
+                            .iter()
+                            .find(|tx| tx.end_to_end_id.as_str() == r.end_to_end_id)
+                            .map(|tx| tx.amount_cents)
+                    })
+                    .sum();
+                let from_missing: i64 = pi_missing
+                    .iter()
+                    .filter_map(|e2e| {
+                        pi.credit_transfers
+                            .iter()
+                            .find(|tx| tx.end_to_end_id.as_str() == e2e.as_str())
+                            .map(|tx| tx.amount_cents)
+                    })
+                    .sum();
+                from_results + from_missing
+            } else {
+                0
+            };
+
+            xml.push_str("      <NbOfTxsPerSts>\n");
+            xml.push_str(&format!(
+                "        <DtldNbOfTxs>{}</DtldNbOfTxs>\n",
+                rejected_count
+            ));
+            xml.push_str("        <DtldSts>RJCT</DtldSts>\n");
+            xml.push_str(&format!(
+                "        <DtldCtrlSum>{}</DtldCtrlSum>\n",
+                format_amount(rejected_sum)
+            ));
+            xml.push_str("      </NbOfTxsPerSts>\n");
+        }
+
+        // Per-transaction TxInfAndSts for this PmtInf
+        for result in &pi_results {
+            xml.push_str("      <TxInfAndSts>\n");
+            xml.push_str(&format!(
+                "        <OrgnlEndToEndId>{}</OrgnlEndToEndId>\n",
+                escape_xml(&result.end_to_end_id)
+            ));
+            if let Some(ref uetr) = result.uetr {
+                xml.push_str(&format!("        <OrgnlUETR>{}</OrgnlUETR>\n", uetr));
+            }
+
+            if result.status == "Accepted" {
+                xml.push_str("        <TxSts>ACCP</TxSts>\n");
+                if let Some(ref bic) = result.beneficiary_psp_bic {
+                    xml.push_str("        <StsRsnInf>\n");
+                    xml.push_str("          <Orgtr>\n");
+                    xml.push_str("            <Id>\n");
+                    xml.push_str("              <OrgId>\n");
+                    xml.push_str(&format!(
+                        "                <AnyBIC>{}</AnyBIC>\n",
+                        bic
+                    ));
+                    xml.push_str("              </OrgId>\n");
+                    xml.push_str("            </Id>\n");
+                    xml.push_str("          </Orgtr>\n");
+                    xml.push_str("        </StsRsnInf>\n");
+                }
+                xml.push_str(&format!(
+                    "        <AccptncDtTm>{}</AccptncDtTm>\n",
+                    escape_xml(&result.clearing_timestamp)
+                ));
+            } else {
+                xml.push_str("        <TxSts>RJCT</TxSts>\n");
+                let reason = result.reason_code.as_deref().unwrap_or("MS03");
+                write_status_reason_info(
+                    &mut xml,
+                    "        ",
+                    reason,
+                    &config.own_bic,
+                    result.additional_info.as_deref(),
+                );
+            }
+
+            xml.push_str("      </TxInfAndSts>\n");
+        }
+
+        // Missing transactions (timeout) for this PmtInf — reported as RJCT/TM01
+        for e2e_id in &pi_missing {
+            xml.push_str("      <TxInfAndSts>\n");
+            xml.push_str(&format!(
+                "        <OrgnlEndToEndId>{}</OrgnlEndToEndId>\n",
+                escape_xml(e2e_id)
+            ));
+            xml.push_str("        <TxSts>RJCT</TxSts>\n");
+            write_status_reason_info(
+                &mut xml,
+                "        ",
+                "TM01",
+                &config.own_bic,
+                Some("No clearing response received within scheme time limit"),
+            );
+            xml.push_str("      </TxInfAndSts>\n");
+        }
+
+        xml.push_str("    </OrgnlPmtInfAndSts>\n");
+    }
+
     xml.push_str("  </CstmrPmtStsRpt>\n");
     xml.push_str("</Document>\n");
 

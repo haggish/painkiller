@@ -75,12 +75,40 @@ pub async fn run(state: Arc<AppState>, poll_interval: Duration) {
                     }
 
                     // Persist the execution report
-                    if let Err(e) = state.report_store.store(outcome.status_report).await {
+                    if let Err(e) = state.report_store.store(outcome.status_report.clone()).await {
                         tracing::error!(
                             held_id = %held.held_id,
                             error = %e,
                             "Failed to persist execution report"
                         );
+                    }
+
+                    // Seed clearing aggregation for the now-executing payment
+                    if !outcome.aggregation_seeds.is_empty() {
+                        if let Err(e) = state
+                            .agg_store
+                            .store_original_xml(
+                                &outcome.msg_id,
+                                &held.original_xml,
+                                outcome.status_report.initiating_party.as_deref(),
+                            )
+                            .await
+                        {
+                            tracing::error!(error = %e, "Failed to store original XML for aggregation");
+                        }
+                        for seed in &outcome.aggregation_seeds {
+                            if let Err(e) = state
+                                .agg_store
+                                .seed_aggregation(
+                                    &seed.msg_id,
+                                    seed.execution_date,
+                                    seed.expected_count,
+                                )
+                                .await
+                            {
+                                tracing::error!(error = %e, "Failed to seed aggregation group");
+                            }
+                        }
                     }
 
                     tracing::info!(

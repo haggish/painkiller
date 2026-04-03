@@ -4,7 +4,7 @@
 //! It coordinates: parse → validate → route → emit → report.
 
 use anyhow::{Context, Result};
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use uuid::Uuid;
@@ -15,6 +15,14 @@ use crate::pain002;
 use crate::persistence::{ProcessingSource, ReportType, StatusReport};
 use crate::routing::{RoutingEngine, RoutingVerdict};
 use crate::validation::{result::ValidationResult, rules};
+
+/// Seed data for clearing aggregation (one per execution date with accepted transactions).
+#[derive(Debug, Clone)]
+pub struct AggregationSeed {
+    pub msg_id: String,
+    pub execution_date: NaiveDate,
+    pub expected_count: u32,
+}
 
 /// The result of processing a payment initiation through Stage 1.
 #[derive(Debug)]
@@ -39,6 +47,8 @@ pub struct ProcessingOutcome {
     pub held_for_future_execution: bool,
     /// The earliest execution timestamp for held payments
     pub execute_at: Option<chrono::DateTime<Utc>>,
+    /// Aggregation seeds for Stage 3 clearing tracking
+    pub aggregation_seeds: Vec<AggregationSeed>,
 }
 
 /// Configuration for the pipeline.
@@ -188,6 +198,7 @@ async fn process_parsed_initiation(
                     report_xml: pain002_xml,
                     report_xml_hash: xml_hash,
                 },
+                aggregation_seeds: Vec::new(),
             });
         }
         RoutingVerdict::Internal => {
@@ -214,6 +225,36 @@ async fn process_parsed_initiation(
     // -----------------------------------------------------------------------
     let events = kafka::build_payment_events(&initiation, &validation_result);
     let accepted_count = events.len();
+
+    // Build aggregation seeds per execution date (for Stage 3 clearing tracking).
+    // All valid transactions sharing the same execution date are grouped together,
+    // regardless of which PmtInf they belong to.
+    let aggregation_seeds: Vec<AggregationSeed> = {
+        let mut seeds = std::collections::HashMap::<NaiveDate, u32>::new();
+        for (pi_idx, pmt_inf) in initiation.payment_infos.iter().enumerate() {
+            if validation_result.is_pmt_inf_rejected(pi_idx) {
+                continue;
+            }
+            let exec_date = pmt_inf.requested_execution_date.to_naive_date();
+            let valid_count = pmt_inf
+                .credit_transfers
+                .iter()
+                .enumerate()
+                .filter(|(tx_idx, _)| !validation_result.is_tx_rejected(pi_idx, *tx_idx))
+                .count() as u32;
+            if valid_count > 0 {
+                *seeds.entry(exec_date).or_insert(0) += valid_count;
+            }
+        }
+        seeds
+            .into_iter()
+            .map(|(execution_date, expected_count)| AggregationSeed {
+                msg_id: msg_id.clone(),
+                execution_date,
+                expected_count,
+            })
+            .collect()
+    };
 
     let total_tx_count: usize = initiation
         .payment_infos
@@ -292,6 +333,7 @@ async fn process_parsed_initiation(
         status_report,
         held_for_future_execution: is_future_dated,
         execute_at,
+        aggregation_seeds,
     })
 }
 
@@ -340,6 +382,7 @@ fn build_rejection_outcome(
             report_xml: pain002_xml,
             report_xml_hash: xml_hash,
         },
+        aggregation_seeds: Vec::new(),
     })
 }
 

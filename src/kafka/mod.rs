@@ -6,6 +6,7 @@
 //!
 //! Clearing results arrive as inbound Kafka events from the CSM adapter.
 
+use chrono::NaiveDate;
 use compact_str::CompactString;
 use serde::{Deserialize, Serialize};
 
@@ -189,8 +190,10 @@ pub fn build_payment_events(
 pub struct ClearingResultEvent {
     /// Original MsgId from the pain.001
     pub original_msg_id: CompactString,
-    /// PmtInfId
+    /// PmtInfId of the transaction
     pub pmt_inf_id: CompactString,
+    /// Requested execution date for aggregation grouping
+    pub requested_execution_date: NaiveDate,
     /// EndToEndId of the transaction
     pub end_to_end_id: CompactString,
     /// UETR if present

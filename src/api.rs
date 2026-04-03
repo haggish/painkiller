@@ -20,6 +20,7 @@ use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
+use crate::clearing::ClearingAggregationStorage;
 use crate::held::{CancelResult, HeldPayment, HeldPaymentStatus, HeldPaymentStorage};
 use crate::persistence::ReportStorage;
 use crate::pipeline::PipelineConfig;
@@ -31,6 +32,7 @@ pub struct AppState {
     pub routing_engine: RoutingEngine,
     pub held_store: Box<dyn HeldPaymentStorage>,
     pub report_store: Box<dyn ReportStorage>,
+    pub agg_store: Arc<dyn ClearingAggregationStorage>,
 }
 
 /// Build the axum Router with all middleware and routes.
@@ -100,6 +102,33 @@ async fn submit_payment_initiation(
             // Persist the pain.002 report
             if let Err(e) = state.report_store.store(outcome.status_report.clone()).await {
                 tracing::error!(error = %e, "Failed to persist pain.002 report");
+            }
+
+            // Seed clearing aggregation for internally-routed, immediate payments
+            if !outcome.routed_externally
+                && !outcome.held_for_future_execution
+                && !outcome.aggregation_seeds.is_empty()
+            {
+                if let Err(e) = state
+                    .agg_store
+                    .store_original_xml(
+                        &outcome.msg_id,
+                        &xml_owned,
+                        outcome.status_report.initiating_party.as_deref(),
+                    )
+                    .await
+                {
+                    tracing::error!(error = %e, "Failed to store original XML for aggregation");
+                }
+                for seed in &outcome.aggregation_seeds {
+                    if let Err(e) = state
+                        .agg_store
+                        .seed_aggregation(&seed.msg_id, seed.execution_date, seed.expected_count)
+                        .await
+                    {
+                        tracing::error!(error = %e, "Failed to seed aggregation group");
+                    }
+                }
             }
 
             if outcome.held_for_future_execution {

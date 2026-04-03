@@ -45,8 +45,9 @@ pain.001.001.09 XML
                          ▼
 ┌──────────────────────────────────────────┐
 │  Stage 3: Aggregation                    │
-│  Collect clearing verdicts per PmtInfId  │
+│  Collect clearing verdicts per exec date │
 │  Build final pain.002 (ACCP/RJCT)       │
+│  Timeout: end-of-day + 25s (bank TZ)    │
 │  Store in PostgreSQL                     │
 └──────────────────────────────────────────┘
 ```
@@ -77,6 +78,10 @@ pain.001.001.09 XML
 | `held_executor` | Background executor for held payments at execution time |
 | `api` | HTTP API layer (axum) |
 | `pipeline` | Stage 1 orchestrator tying everything together |
+| `clearing` | Clearing aggregation storage keyed by `(msg_id, execution_date)` — InMemory + PostgreSQL |
+| `clearing_aggregator` | Pure business logic: classify clearing results, build final pain.002 |
+| `clearing_consumer` | Kafka consumer for `payment.clearing.results` topic |
+| `clearing_sweep` | Background timeout sweep — deadline is end-of-day on execution date + buffer (bank timezone) |
 
 ## Building
 
@@ -340,11 +345,14 @@ implemented and should be addressed in future iterations.
 
 ## Environment Variables
 
-| Variable                  | Default        | Description                                      |
-|---------------------------|----------------|--------------------------------------------------|
-| `OWN_BIC`                 | `NDEAFIHH`     | This PSP's BIC code                              |
-| `OWN_NAME`                | `ACME Bank`    | This PSP's name                                  |
-| `MAX_TRANSACTIONS`        | `100000`       | Max transactions per payment initiation           |
-| `BIND_ADDR`               | `0.0.0.0:8080` | HTTP server listen address                        |
-| `HELD_POLL_INTERVAL_SECS` | `10`           | How often to check for held payments ready to run |
-| `RUST_LOG`                | -              | Log level filter (e.g. `sct_inst_processor=debug`)|
+| Variable                    | Default            | Description                                      |
+|-----------------------------|--------------------|-------------------------------------------------|
+| `OWN_BIC`                   | `NDEAFIHH`         | This PSP's BIC code                              |
+| `OWN_NAME`                  | `ACME Bank`        | This PSP's name                                  |
+| `MAX_TRANSACTIONS`          | `100000`           | Max transactions per payment initiation           |
+| `BIND_ADDR`                 | `0.0.0.0:8080`     | HTTP server listen address                        |
+| `KAFKA_BROKERS`             | `localhost:9092`   | Kafka bootstrap servers for Stage 3 consumer      |
+| `BANK_TIMEZONE`             | `Europe/Helsinki`  | IANA timezone for computing clearing deadlines    |
+| `CLEARING_EOD_BUFFER_SECS`  | `25`               | Seconds after midnight before timeout sweep fires |
+| `HELD_POLL_INTERVAL_SECS`   | `10`               | How often to check for held payments ready to run |
+| `RUST_LOG`                  | -                  | Log level filter (e.g. `sct_inst_processor=debug`)|
